@@ -28,6 +28,9 @@ source("functions.R")
 
 conflicts_prefer(dplyr::filter)
 
+options(brms.backend = "cmdstanr")
+options(brms.silent = 2)
+options(contrasts = c("contr.sum", "contr.poly"))
 options(scipen = 319)
 
 if (!dir.exists("output")) dir.create("output")
@@ -254,8 +257,6 @@ plots_fd <- fits_fd |>
                       theme(plot.title = element_text(size = 11, hjust = 0.5),
                             legend.position = "bottom")) |> 
            set_names(str_to_lower(trait_label)))
-
-
 ```
 
 ### Sub-canopy models
@@ -362,7 +363,7 @@ plots_cwm0 <- fits_cwm |>
   #add plots
   mutate(plot = pmap(list(fit, data, var, range),
                      \(x, y, z, w) plot_fitted(x, y, z,
-                                            wt = "cov_wt", range_1 = w))) |> 
+                                               wt = "cov_wt", range_1 = w))) |> 
   mutate(plot = pmap(list(plot, trait_label, family),
                      \(x, y, z){
                        xlab <- x@mapping$x |> 
@@ -374,7 +375,7 @@ plots_cwm0 <- fits_cwm |>
                          theme(axis.title.y = element_markdown())
                        #use log scale for lognormal models
                        if(str_detect(z, "^lognormal")) p + scale_y_log10() else p
-                       }))
+                     }))
 ```
 
 ```{r}

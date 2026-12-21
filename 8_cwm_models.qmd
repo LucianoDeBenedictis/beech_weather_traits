@@ -33,6 +33,7 @@ conflicts_prefer(dplyr::filter,
 options(mc.cores = parallel::detectCores())
 options(brms.file_refit = "on_change")
 options(brms.backend = "cmdstanr")
+options(brms.silent = 2)
 options(contrasts = c("contr.sum", "contr.poly"))
 
 options(digits = 3)
@@ -45,7 +46,7 @@ theme_set(theme_minimal())
 
 cwm_ITP <- readRDS("intermediate/cwm_itp.rds")
 
-show <- vars(!c(lprior, lp__, b_Intercept))
+show <- vars(!c(lprior, lp__, b_Intercept, starts_with("r_")))
 ```
 
 ```{r}
@@ -213,16 +214,17 @@ data_prior <- tibble(x = seq(-2, 2, length.out = 10),
                      cover = seq(0, 4, length.out = 10)) |>
   expand_grid(outcome = c(0, 1),
               z = seq(-2, 2, length.out = 10),
-              site = letters[1:4])
+              site = letters[1:4]) |> 
+  mutate(year = sample(LETTERS[1:6], n(), replace = T))
 
-prior_pred <- brm(bf(outcome ~ x + z + x:z + cover + site,
-                     hu ~ x + z + x:z + cover + site),
-             data = data_prior,
-             prior = prior_ln(data_prior$outcome, hu = T),
-             sample_prior = "only",
-             family = "hurdle_lognormal",
-             file = "fits/prior_h_ln",
-             seed = 2853)
+prior_pred <- brm(bf(outcome ~ x + z + x:z + cover + site + (1|site:year),
+                     hu ~ x + z + x:z + cover + site + (1|site:year)),
+                  data = data_prior,
+                  prior = prior_ln(data_prior$outcome, hu = T),
+                  sample_prior = "only",
+                  family = "hurdle_lognormal",
+                  file = "fits/prior_h_ln",
+                  seed = 2853)
 
 #lognormal model
 prior_pred |> 
@@ -345,13 +347,14 @@ cwm_ITP <- cwm_ITP |>
 ```{r}
 fit_la_itp <- brm_multiple(la | weights(cov_wt, scale = TRUE) ~ 
                              air_t_mean_centered + precipitation_centered +
-                             air_t_mean_centered:precipitation_centered + cover + site,
+                             air_t_mean_centered:precipitation_centered + cover +
+                             site + (1|site:year),
                            data = cwm_ITP$data$la,
                            prior = prior_ln(cwm_ITP$data$la[[1]]$la),
                            family = "lognormal",
                            file = "fits/cwm/la.itp",
                            file_refit = "never",
-                           control = list(seed = 2853))
+                           seed = 2853)
 
 prior_summary(fit_la_itp)
 
@@ -377,13 +380,15 @@ my_ceffects(fit_la_itp)
 ```{r}
 fit_ln_itp <- brm_multiple(ln | weights(cov_wt, scale = TRUE) ~ 
                              air_t_mean_centered + precipitation_centered +
-                             air_t_mean_centered:precipitation_centered + cover + site,
+                             air_t_mean_centered:precipitation_centered + cover +
+                             site + (1|site:year),
                            data = cwm_ITP$data$ln,
                            prior = prior_ln(cwm_ITP$data$ln[[1]]$ln),
                            family = "lognormal",
                            file = "fits/cwm/ln.itp",
                            file_refit = "never",
-                           control = list(seed = 2853))
+                           seed = 2853,
+                           control = list(adapt_delta = 0.99))
 
 prior_summary(fit_ln_itp)
 
@@ -409,13 +414,15 @@ my_ceffects(fit_ln_itp)
 ```{r}
 fit_ph_itp <- brm_multiple(ph | weights(cov_wt, scale = TRUE) ~ 
                              air_t_mean_centered + precipitation_centered +
-                             air_t_mean_centered:precipitation_centered + cover + site,
+                             air_t_mean_centered:precipitation_centered + cover +
+                             site + (1|site:year),
                            data = cwm_ITP$data$ph,
                            prior = prior_ln(cwm_ITP$data$ph[[1]]$ph),
                            family = "lognormal",
                            file = "fits/cwm/ph.itp",
                            file_refit = "never",
-                           control = list(seed = 2853))
+                           seed = 2853,
+                           control = list(adapt_delta = 0.9))
 
 prior_summary(fit_ph_itp)
 
@@ -441,13 +448,15 @@ my_ceffects(fit_ph_itp)
 ```{r}
 fit_sla_itp <- brm_multiple(sla | weights(cov_wt, scale = TRUE) ~ 
                               air_t_mean_centered + precipitation_centered +
-                              air_t_mean_centered:precipitation_centered + cover + site,
+                              air_t_mean_centered:precipitation_centered + cover +
+                              site + (1|site:year),
                             data = cwm_ITP$data$sla,
                             prior = prior_ln(cwm_ITP$data$sla[[1]]$sla),
                             family = "lognormal",
                             file = "fits/cwm/sla.itp",
                             file_refit = "never",
-                            control = list(seed = 2853))
+                            seed = 2853,
+                            control = list(adapt_delta = 0.9))
 
 prior_summary(fit_sla_itp)
 
@@ -475,12 +484,14 @@ my_ceffects(fit_sla_itp)
 ```{r}
 fit_ssd_itp <- brm_multiple(ssd | weights(cov_wt, scale = TRUE) ~ 
                               air_t_mean_centered + precipitation_centered +
-                              air_t_mean_centered:precipitation_centered + cover + site,
+                              air_t_mean_centered:precipitation_centered + cover +
+                              site + (1|site:year),
                             data = cwm_ITP$data$ssd,
                             prior = prior_itp,
                             file = "fits/cwm/ssd.itp",
                             file_refit = "never",
-                            control = list(seed = 2853))
+                            seed = 2853,
+                            control = list(adapt_delta = 0.9))
 
 prior_summary(fit_ssd_itp)
 
@@ -508,13 +519,15 @@ Like for SSD, the exceptionally large seed mass of *Ruscus aculeatus* isn't well
 ```{r}
 fit_sm_itp <- brm_multiple(sm | weights(cov_wt, scale = TRUE) ~ 
                              air_t_mean_centered + precipitation_centered +
-                             air_t_mean_centered:precipitation_centered + cover + site,
+                             air_t_mean_centered:precipitation_centered + cover +
+                             site + (1|site:year),
                            data = cwm_ITP$data$sm,
                            prior = prior_ln(cwm_ITP$data$sm[[1]]$sm),
                            family = "lognormal",
                            file = "fits/cwm/sm.itp",
                            file_refit = "never",
-                           control = list(seed = 2853))
+                           seed = 2853,
+                           control = list(adapt_delta = 0.9))
 
 prior_summary(fit_sm_itp)
 
@@ -543,12 +556,13 @@ Similar considerations apply to multiplication rate and persistence.
 ```{r}
 fit_bbr_itp <- brm_multiple(BBRsize | weights(cov_wt, scale = TRUE) ~ 
                               soil_t_mean_centered + precipitation_centered +
-                              soil_t_mean_centered:precipitation_centered + cover + site,
+                              soil_t_mean_centered:precipitation_centered + cover +
+                              site + (1|site:year),
                             data = cwm_ITP$data$BBRsize,
                             prior = prior_ln(cwm_ITP$data$BBRsize[[1]]$BBRsize),
                             file = "fits/cwm/BBRsize.itp",
                             file_refit = "never",
-                            control = list(seed = 2853))
+                            seed = 2853)
 
 prior_summary(fit_bbr_itp)
 
@@ -573,16 +587,18 @@ my_ceffects(fit_bbr_itp)
 
 ```{r}
 fit_off_itp <- brm_multiple(bf(offspring | weights(cov_wt, scale = TRUE) ~
-                                        soil_t_mean_centered + precipitation_centered +
-                                        soil_t_mean_centered:precipitation_centered + cover + site,
-                                      hu ~ soil_t_mean_centered + precipitation_centered +
-                                        soil_t_mean_centered:precipitation_centered + cover + site),
-             data = cwm_ITP$data$offspring,
-             prior = prior_ln(cwm_ITP$data$offspring[[1]]$offspring, hu = T),
-             family = "hurdle_lognormal",
-             file = "fits/cwm/offspring.itp",
-             file_refit = "never",
-             control = list(seed = 2853))
+                                 soil_t_mean_centered + precipitation_centered +
+                                 soil_t_mean_centered:precipitation_centered + cover +
+                                 site + (1|site:year),
+                               hu ~ soil_t_mean_centered + precipitation_centered +
+                                 soil_t_mean_centered:precipitation_centered + cover +
+                                 site + (1|site:year)),
+                            data = cwm_ITP$data$offspring,
+                            prior = prior_ln(cwm_ITP$data$offspring[[1]]$offspring, hu = T),
+                            family = "hurdle_lognormal",
+                            file = "fits/cwm/offspring.itp",
+                            file_refit = "never",
+                            seed = 2853)
 
 prior_summary(fit_off_itp)
 
@@ -590,9 +606,9 @@ fit_off_itp
 
 multiple_convergence(fit_off_itp)
 
-my_mcmc_pairs(fit_off_itp, vars(!contains(c("hu", "lp", "b_Intercept"))))
+my_mcmc_pairs(fit_off_itp, vars(!contains(c("hu", "lp", "b_Intercept", "r_"))))
 
-my_mcmc_pairs(fit_off_itp, pars = vars(contains("hu")))
+my_mcmc_pairs(fit_off_itp, pars = vars(contains("hu") & !starts_with(c("r_", "b_hu_Int"))))
 
 trank(fit_off_itp)
 
@@ -600,9 +616,9 @@ my_ppc(fit_off_itp, cwm_ITP$data$offspring)
 
 my_resplot(fit_off_itp, cwm_ITP$data$offspring[[1]])
 
-mcmc_intervals(fit_off_itp, pars = vars(!contains(c("hu", "lp", "b_Intercept"))))
+mcmc_intervals(fit_off_itp, pars = vars(!contains(c("hu", "lp", "b_Intercept", "r_"))))
 
-mcmc_intervals(fit_off_itp, pars = vars(contains("hu")))
+mcmc_intervals(fit_off_itp, pars = vars(contains("hu") & !starts_with(c("r_", "b_hu_Int"))))
 
 my_ceffects(fit_off_itp, hurdle = T)
 ```
@@ -612,15 +628,17 @@ my_ceffects(fit_off_itp, hurdle = T)
 ```{r}
 fit_spread_itp <- brm_multiple(bf(spread | weights(cov_wt, scale = TRUE) ~
                                     soil_t_mean_centered + precipitation_centered +
-                                    soil_t_mean_centered:precipitation_centered + cover + site,
+                                    soil_t_mean_centered:precipitation_centered + cover +
+                                    site + (1|site:year),
                                   hu ~ soil_t_mean_centered + precipitation_centered +
-                                    soil_t_mean_centered:precipitation_centered + cover + site),
+                                    soil_t_mean_centered:precipitation_centered + cover +
+                                    site + (1|site:year)),
                                data = cwm_ITP$data$spread,
                                prior = prior_ln(cwm_ITP$data$spread[[1]]$spread, hu = T),
                                family = "hurdle_lognormal",
                                file = "fits/cwm/spread.itp",
                                file_refit = "never",
-                               control = list(seed = 2853))
+                               seed = 2853)
 
 prior_summary(fit_spread_itp)
 
@@ -628,9 +646,9 @@ fit_spread_itp
 
 multiple_convergence(fit_spread_itp)
 
-my_mcmc_pairs(fit_spread_itp, vars(!contains(c("hu", "lp", "b_Intercept"))))
+my_mcmc_pairs(fit_spread_itp, vars(!contains(c("hu", "lp", "b_Intercept", "r_"))))
 
-my_mcmc_pairs(fit_spread_itp, pars = vars(contains("hu")))
+my_mcmc_pairs(fit_spread_itp, pars = vars(contains("hu") & !starts_with(c("r_", "b_hu_Int"))))
 
 trank(fit_spread_itp)
 
@@ -638,9 +656,9 @@ my_ppc(fit_spread_itp, cwm_ITP$data$spread)
 
 my_resplot(fit_spread_itp, cwm_ITP$data$spread[[1]])
 
-mcmc_intervals(fit_spread_itp, pars = vars(!contains(c("hu", "lp", "b_Intercept"))))
+mcmc_intervals(fit_spread_itp, pars = vars(!contains(c("hu", "lp", "b_Intercept", "r_"))))
 
-mcmc_intervals(fit_spread_itp, pars = vars(contains("hu")))
+mcmc_intervals(fit_spread_itp, pars = vars(contains("hu") & !starts_with(c("r_", "b_hu_Int"))))
 
 my_ceffects(fit_spread_itp, hurdle = T)
 ```
@@ -653,9 +671,11 @@ According to CLO-PLA "the data are effectively truncated by the value of 4 years
 fit_pers_itp <- brm_multiple(bf(persistence | weights(cov_wt, scale = TRUE) +
                                   cens(censored) ~
                                   soil_t_mean_centered + precipitation_centered +
-                                  soil_t_mean_centered:precipitation_centered + cover + site,
+                                  soil_t_mean_centered:precipitation_centered + cover +
+                                  site + (1|site:year),
                                 hu ~ soil_t_mean_centered + precipitation_centered +
-                                  soil_t_mean_centered:precipitation_centered + cover + site),
+                                  soil_t_mean_centered:precipitation_centered + cover +
+                                  site + (1|site:year)),
                              data = cwm_ITP$data$persistence |>
                                map(\(x) x |> 
                                      mutate(censored = if_else(persistence * persistence_sd == 4, 1, 0))),
@@ -664,7 +684,8 @@ fit_pers_itp <- brm_multiple(bf(persistence | weights(cov_wt, scale = TRUE) +
                              file = "fits/cwm/persistence.itp",
                              file_refit = "never",
                              init = 0,
-                             control = list(seed = 2853))
+                             seed = 2853,
+                             control = list(adapt_delta = 0.9))
 
 prior_summary(fit_pers_itp)
 
@@ -672,9 +693,9 @@ fit_pers_itp
 
 multiple_convergence(fit_pers_itp)
 
-my_mcmc_pairs(fit_pers_itp, vars(!contains(c("hu", "lp", "b_Intercept"))))
+my_mcmc_pairs(fit_pers_itp, vars(!contains(c("hu", "lp", "b_Intercept", "r_"))))
 
-my_mcmc_pairs(fit_pers_itp, pars = vars(contains("hu")))
+my_mcmc_pairs(fit_pers_itp, pars = vars(contains("hu") & !starts_with(c("r_", "b_hu_Int"))))
 
 trank(fit_pers_itp)
 
@@ -683,9 +704,9 @@ my_ppc(fit_pers_itp, cwm_ITP$data$persistence, range = F)
 #this plot may not be meaningful for censored models
 my_resplot(fit_pers_itp, cwm_ITP$data$persistence[[1]])
 
-mcmc_intervals(fit_pers_itp, pars = vars(!contains(c("hu", "lp", "b_Intercept"))))
+mcmc_intervals(fit_pers_itp, pars = vars(!contains(c("hu", "lp", "b_Intercept", "r_"))))
 
-mcmc_intervals(fit_pers_itp, pars = vars(contains("hu")))
+mcmc_intervals(fit_pers_itp, pars = vars(contains("hu") & !starts_with(c("r_", "b_hu_Int"))))
 
 my_ceffects(fit_pers_itp, hurdle = T)
 ```

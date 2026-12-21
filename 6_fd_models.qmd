@@ -34,6 +34,7 @@ conflicts_prefer(dplyr::filter,
 options(mc.cores = parallel::detectCores())
 options(brms.file_refit = "on_change")
 options(brms.backend = "cmdstanr")
+options(brms.silent = 2)
 options(contrasts = c("contr.sum", "contr.poly"))
 options(digits = 3)
 
@@ -47,7 +48,7 @@ theme_set(theme_minimal())
 load("intermediate/SES.RData")
 load("intermediate/weather.RData")
 
-show <- vars(!c(lprior, lp__, b_Intercept))
+show <- vars(!c(lprior, lp__, b_Intercept, starts_with("r_")))
 ```
 
 # Preparing the FD data
@@ -147,20 +148,22 @@ data_prior <- tibble(outcome = 0,
                      x = seq(-2, 2, length.out = 10),
                      cover = seq(0, 4, length.out = 10)) |>
   expand_grid(z = seq(-2, 2, length.out = 10),
-              site = letters[1:4])
+              site = letters[1:4]) |> 
+  mutate(year = sample(LETTERS[1:6], n(), replace = T))
 
-prior_pred <- brm(outcome ~ x + z + x:z + cover + site,
-             data = data_prior,
-             sample_prior = "only",
-             prior = prior,
-             file = "fits/prior_fd",
-             seed = 2853)
+prior_pred <- brm(outcome ~ x + z + x:z + cover + site + (1|site:year),
+                  data = data_prior,
+                  sample_prior = "only",
+                  prior = prior,
+                  file = "fits/prior_fd",
+                  seed = 2853)
+
+prior_pred
 
 conditional_effects(prior_pred,
                     spaghetti = T,
                     ndraws = 200) |> 
   plot(ask = F)
-
 ```
 
 # Prepare data
@@ -367,12 +370,13 @@ The specification of these models refers to the DAGs.
 Models for the total effect of air temperature, precipitation, and their interaction on aboveground FD-SES.
 
 ```{r}
-fit_above_ofd <-  brm(above ~ air_t_mean_centered + precipitation_centered +
-                              air_t_mean_centered:precipitation_centered + site,
-                      data = ofd,
-                      prior = prior,
-                      file = "fits/fd/above.ofd",
-                      seed = 2853)
+fit_above_ofd <- brm(above ~ air_t_mean_centered + precipitation_centered +
+                       air_t_mean_centered:precipitation_centered + site +
+                       (1|site:year) + (1|site:subplot),
+                     data = ofd,
+                     prior = prior,
+                     file = "fits/fd/above.ofd",
+                     seed = 2853)
 
 prior_summary(fit_above_ofd)
 
@@ -395,7 +399,8 @@ Models for the total effect of soil temperature, precipitation, and their intera
 
 ```{r}
 fit_below_ofd <- brm(below ~ air_t_mean_centered + precipitation_centered +
-                       air_t_mean_centered:precipitation_centered + site,
+                       air_t_mean_centered:precipitation_centered + site +
+                       (1|site:year) + (1|site:subplot),
                      data = ofd,
                      prior = prior_soil,
                      file = "fits/fd/below.ofd",
@@ -422,11 +427,13 @@ Models for the total effect of air temperature, precipitation, and their interac
 
 ```{r}
 fit_overl_ofd <-  brm(overall ~ air_t_mean_centered + precipitation_centered +
-                        air_t_mean_centered:precipitation_centered + site,
+                        air_t_mean_centered:precipitation_centered + site +
+                        (1|site:year) + (1|site:subplot),
                       data = ofd,
                       prior = prior,
                       file = "fits/fd/overl.ofd",
-                      seed = 2853)
+                      seed = 2853,
+                      control = list(adapt_delta = 0.9))
 
 prior_summary(fit_overl_ofd)
 
@@ -447,21 +454,21 @@ my_ceffects(fit_overl_ofd)
 
 The main difference with the open-field models is that the models are fit to multiply imputed datasets (m = 5), instead of complete-case analysis. The procedure is mostly the same, but the plotted data points use as weather values those of the first imputation.
 
-**Note:** [brms 2.23.0 ignores the seed argument for `brm_multiple`](https://github.com/paul-buerkner/brms/issues/1862). This will be fixed in 2.24.0, for now the workaround is to specify "seed" in the control list.
+**Note:** [brms 2.23.0 ignores the seed argument for `brm_multiple`](https://github.com/paul-buerkner/brms/issues/1862). Be sure to use 2.24.0 or higher.
 
 ## Aboveground FD
 
 Models for the total effect of air temperature, precipitation, and their interaction on aboveground FD-SES.
 
 ```{r}
-fit_above_itp <-  brm_multiple(above ~ air_t_mean_centered + precipitation_centered +
-                                 air_t_mean_centered:precipitation_centered +
-                                 cover + site,
-                               data = above_itp,
-                               prior = prior_itp,
-                               file = "fits/fd/above.itp",
-                               file_refit = "never",
-                               control = list(seed = 2853))
+fit_above_itp <- brm_multiple(above ~ air_t_mean_centered + precipitation_centered +
+                                air_t_mean_centered:precipitation_centered +
+                                cover + site + (1|site:year) + (1|site:subplot),
+                              data = above_itp,
+                              prior = prior_itp,
+                              file = "fits/fd/above.itp",
+                              file_refit = "never",
+                              seed = 2853)
 
 prior_summary(fit_above_itp)
 
@@ -485,14 +492,14 @@ my_ceffects(fit_above_itp)
 Models for the total effect of soil temperature, precipitation, and their interaction on belowgroumd FD-SES.
 
 ```{r}
-fit_below_itp <-  brm_multiple(below ~ soil_t_mean_centered + precipitation_centered +
-                                 soil_t_mean_centered:precipitation_centered +
-                                 cover + site,
-                               data = below_itp,
-                               prior = prior_itp,
-                               file = "fits/fd/below.itp",
-                               file_refit = "never",
-                               control = list(seed = 2853))
+fit_below_itp <- brm_multiple(below ~ soil_t_mean_centered + precipitation_centered +
+                                soil_t_mean_centered:precipitation_centered +
+                                cover + site + (1|site:year) + (1|site:subplot),
+                              data = below_itp,
+                              prior = prior_itp,
+                              file = "fits/fd/below.itp",
+                              file_refit = "never",
+                              seed = 2853)
 
 prior_summary(fit_below_itp)
 
@@ -516,14 +523,14 @@ my_ceffects(fit_below_itp)
 Models for the total effect of air temperature, precipitation, and their interaction on overall FD-SES.
 
 ```{r}
-fit_overl_itp <-  brm_multiple(overall ~ air_t_mean_centered + precipitation_centered +
-                                 air_t_mean_centered:precipitation_centered +
-                                 cover + site,
-                               data = overl_itp,
-                               prior = prior_itp,
-                               file = "fits/fd/overl.itp",
-                               file_refit = "never",
-                               control = list(seed = 2853))
+fit_overl_itp <- brm_multiple(overall ~ air_t_mean_centered + precipitation_centered +
+                                air_t_mean_centered:precipitation_centered +
+                                cover + site + (1|site:year) + (1|site:subplot),
+                              data = overl_itp,
+                              prior = prior_itp,
+                              file = "fits/fd/overl.itp",
+                              file_refit = "never",
+                              seed = 2853)
 
 prior_summary(fit_overl_itp)
 

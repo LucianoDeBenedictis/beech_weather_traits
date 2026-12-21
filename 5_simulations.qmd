@@ -42,6 +42,7 @@ options(brms.file_refit = "on_change")
 options(brms.backend = "cmdstanr")
 options(brms.plot_points = T)
 options(contrasts = c("contr.sum", "contr.poly"))
+options(brms.silent = 2)
 options(digits = 3)
 
 if (!dir.exists("fits/sim")) dir.create("fits/sim", recursive = T)
@@ -112,6 +113,8 @@ weat_sd <- 0.5 #within-site yearly weather SD
 site_sd <- 1 #between-site variation
 u1_sd <- 1 #SD of time-invariant confound
 u2_sd <- 0.5 #SD of time-variant confound
+sy_sd <- 0.5 #SD of site-year variation (nested sampling)
+sub_sd <- 0.3 #SD of subplot variation (permanent plot sampling)
 residual <- 0.5 #residual variation between subplots
 
 #simulation function
@@ -136,16 +139,21 @@ weat_sim <- function(x, t_y = 0, p_y = 0, int_w = 0, int_c1 = 0, int_c2 = 0, int
            prec_w = rnorm(1, mean = u2_p * u2, sd = weat_sd),
            temp = temp_w + t_site,
            prec = prec_w + p_site,
-           .by = c(site, year)) |> 
+           #nested site-year sampling random intercept
+           sy = rnorm(1, 0, sy_sd),
+           .by = c(site, year)) |>
+    #permanent subplot random intercept
+    mutate(subp = rnorm(1, 0, sub_sd), .by = c(site, subplot)) |>
     #FD-SES outcome affected by weather and confounds
     mutate(FD = rnorm(n(), mean = t_y * temp +
-                                  p_y * prec +
-                                  int_w * temp_w * prec_w +
-                                  int_c1 * temp_w * p_site +
-                                  int_c2 * t_site * prec_w +
-                                  int_b * t_site * p_site +
-                                  u1_y * u1,
-                      sd = residual)) |> 
+                        p_y * prec +
+                        int_w * temp_w * prec_w +
+                        int_c1 * temp_w * p_site +
+                        int_c2 * t_site * prec_w +
+                        int_b * t_site * p_site +
+                        u1_y * u1 + sy + subp,
+                      sd = residual),
+           year = as.character(year)) |> 
     #auxiliary variables
     mutate(t_mean = mean(temp),
            p_mean = mean(prec),
@@ -158,6 +166,7 @@ weat_sim <- function(x, t_y = 0, p_y = 0, int_w = 0, int_c1 = 0, int_c2 = 0, int
 
 ## Models without interaction
 
+The purpose of these simulations is to compare different common specifications of fixed effects in how they deal with unmeasured confounding.
 Three scenarios represent an increase, decrease or no change in FD-SES with a within-site increase in temperature, while the effect of precipitation is always negative.
 
 ### Positive effect
@@ -165,7 +174,7 @@ Three scenarios represent an increase, decrease or no change in FD-SES with a wi
 Both temperature and confound have a positive effect of FD:
 
 ```{r}
-set.seed(20)
+set.seed(620)
 
 sim_pos <- sim |> 
   weat_sim(t_y = 1, p_y = -0.5)
@@ -186,7 +195,7 @@ sim_pos |>
 In the second, the estimated effect is 0, there is only confounding:
 
 ```{r}
-set.seed(20)
+set.seed(620)
 
 sim_nul <- sim |> 
   weat_sim(t_y = 0, p_y = -0.5)
@@ -207,7 +216,7 @@ sim_nul |>
 In the third, the estimated effect is -1, contrasting the confound:
 
 ```{r}
-set.seed(20)
+set.seed(620)
 
 sim_neg <- sim |> 
   weat_sim(t_y = -1, p_y = -0.5)
@@ -228,7 +237,7 @@ sim_neg |>
 Default priors can be too wide, and the prior for $\beta$ is an improper flat prior. Let's find more reasonable priors.
 
 ```{r}
-default_prior(FD ~ t_cent + p_cent + site, data = sim_pos)
+default_prior(FD ~ t_cent + p_cent + site + (1|site:year) + (1|site:subplot), data = sim_pos)
 ```
 
 ## Intercept
@@ -267,7 +276,7 @@ ggplot()+
 
 ## Standard deviations
 
-Next, the default prior for residual standard deviations is a half-t. This prior is evidently too flat, allowing variations higher than possible.
+Next, the default prior for residual standard deviations is a half-t, with a scale parameter estimated from data of at least 2.5. This prior is evidently too flat, allowing variations higher than possible.
 
 ```{r}
 ggplot()+
@@ -287,12 +296,15 @@ ggplot()+
   ggtitle(expression("Adjusted prior for"~sigma))
 ```
 
+By default, random effects and residuals use the same prior. It is possible to use the narrower prior for random effects as well, but the models fit well even with the flatter prior, which does not force more pooling than necessary.
+
 ## Storing the priors
 
 ```{r}
 prior <- c(prior(student_t(3, 0, 0.7), class = "Intercept"),
            prior(normal(0, 1), class = "b"),
-           prior(student_t(3, 0, 0.5), class = "sigma", lb = 0))
+           prior(student_t(3, 0, 0.5), class = "sigma", lb = 0),
+           prior(student_t(3, 0, 2.5), class = "sd", lb = 0))
 ```
 
 # Plotting function
@@ -310,7 +322,7 @@ coefplot <- function(x, vline, lims, pars = "b_temp"){
 Intercept is an internal centered intercept, should not be shown together with b_Intercept <https://discourse.mc-stan.org/t/b-intercept-and-intercept-how-are-they-related/12933>. For diagnostics, the centered intercept is more useful, since the noncentered one is usually correlated with the slope.
 
 ```{r}
-show <- vars(!c(lprior, lp__, b_Intercept))
+show <- vars(!c(lprior, lp__, b_Intercept, starts_with("r_")))
 
 hide <- c("lprior", "lp__", "b_Intercept")
 ```
@@ -319,10 +331,10 @@ hide <- c("lprior", "lp__", "b_Intercept")
 
 ## Confounded model ignoring site
 
-Ignoring site completely shows a confounded effect of weather. This would be the blue regression line in the previous plots. The true effect is shown by a vertical line. It is clear that the time-invariant confound biases the effects, upward for temperature and downward for precipitation (which is fixed at 0).
+Ignoring site completely shows a confounded effect of weather. This would be the blue regression line in the previous plots. The true effect is shown by a vertical line. It is clear that the time-invariant confound biases the effects, upward for temperature and downward for precipitation (which is fixed at -0.5).
 
 ```{r}
-fit_conf_pos <- brm(FD ~ temp + prec, 
+fit_conf_pos <- brm(FD ~ temp + prec + (1|site:year) + (1|site:subplot), 
                     data = sim_pos,
                     prior = prior,
                     file = "fits/sim/sim.conf.pos",
@@ -333,7 +345,7 @@ fit_conf_pos
 mcmc_intervals(fit_conf_pos, pars = show)
 
 fit_conf_pos |> 
-  coefplot(1, c(0.5, 2))
+  coefplot(1, c(0, 2))
 
 fit_conf_pos |> 
   coefplot(-0.5, c(-2, 0), pars = "b_prec")
@@ -378,7 +390,7 @@ fit_conf_neg |>
 A common solution is to include the cluster variable as fixed effect. In this case, "site" absorbs all time-invariant differences between sites, observed or unobserved.
 
 ```{r}
-fit_fix_pos <- brm(FD ~ temp + prec + site,
+fit_fix_pos <- brm(FD ~ temp + prec + site + (1|site:year) + (1|site:subplot),
                    data = sim_pos,
                    prior = prior,
                    file = "fits/sim/sim.fix.pos",
@@ -389,10 +401,10 @@ fit_fix_pos
 mcmc_intervals(fit_fix_pos, pars = show)
 
 fit_fix_pos |> 
-  coefplot(1, c(0, 1.5))
+  coefplot(1, c(0, 2))
 
 fit_fix_pos |> 
-  coefplot(-0.5, c(-1, 1), pars = "b_prec")
+  coefplot(-0.5, c(-1.5, 0.5), pars = "b_prec")
 ```
 
 ```{r}
@@ -406,10 +418,10 @@ fit_fix_nul
 mcmc_intervals(fit_fix_nul, pars = show)
 
 fit_fix_nul |> 
-  coefplot(0, c(-0.5, 0.5))
+  coefplot(0, c(-1, 1))
 
 fit_fix_nul |> 
-  coefplot(-0.5, c(-1, 1), pars = "b_prec")
+  coefplot(-0.5, c(-1.5, 0.5), pars = "b_prec")
 ```
 
 ```{r}
@@ -423,7 +435,7 @@ fit_fix_neg
 mcmc_intervals(fit_fix_neg, pars = show)
 
 fit_fix_neg |> 
-  coefplot(-1, c(-1.5, 0))
+  coefplot(-1, c(-2, 0))
 
 fit_fix_neg |> 
   coefplot(-0.5, c(-1, 1), pars = "b_prec")
@@ -431,12 +443,14 @@ fit_fix_neg |>
 
 ## Naive multilevel model
 
-A naive multilevel model without mean centering recovers a single slope which is a mix of the "within" and the "between" effects [@hamaker2020]. This could bias the estimate of the effect. The model doesn't sample great, and there is high uncertainty about the between-site variation (probably because there are only 4 sites), so partial pooling is minimal and the results are close to the fixed-effects models in this case.
+A naive multilevel model without mean centering recovers a single slope which is a mix of the "within" and the "between" effects [@hamaker2020]. This could bias the estimate of the effect. The model doesn't sample great (even with a stronger prior on SD), and there is high uncertainty about the between-site variation (probably because there are only 4 sites), so partial pooling is minimal and the results are close to the fixed-effects models in this case.
 
 ```{r}
-prior_re <- c(prior, prior(student_t(3, 0, 0.5), class = "sd", lb = 0))
+prior_re <- prior |> 
+  filter_out(class == "sd") |> 
+  c(prior(student_t(3, 0, 1), class = "sd", lb = 0))
 
-fit_naive_pos <- brm(FD ~ temp + prec + (1|site),
+fit_naive_pos <- brm(FD ~ temp + prec + (1|site) + (1|site:year) + (1|site:subplot),
                      data = sim_pos,
                      prior = prior_re,
                      file = "fits/sim/sim.nai.pos",
@@ -450,10 +464,10 @@ my_mcmc_pairs(fit_naive_pos)
 mcmc_intervals(fit_naive_pos, pars = show)
 
 fit_naive_pos |> 
-  coefplot(1, c(0, 1.5))
+  coefplot(1, c(0, 2))
 
 fit_naive_pos |> 
-  coefplot(-0.5, c(-1, 0.5), pars = "b_prec")
+  coefplot(-0.5, c(-1.5, 0.5), pars = "b_prec")
 ```
 
 ```{r}
@@ -467,10 +481,10 @@ fit_naive_nul
 mcmc_intervals(fit_naive_nul, pars = show)
 
 fit_naive_nul |> 
-  coefplot(0, c(-0.5, 1))
+  coefplot(0, c(-1, 1))
 
 fit_naive_nul |> 
-  coefplot(-0.5, c(-1, 0.5), pars = "b_prec")
+  coefplot(-0.5, c(-1.5, 0.5), pars = "b_prec")
 ```
 
 ```{r}
@@ -484,10 +498,10 @@ fit_naive_neg
 mcmc_intervals(fit_naive_neg, pars = show)
 
 fit_naive_neg |> 
-  coefplot(-1, c(-1.5, 0))
+  coefplot(-1, c(-2, 0))
 
 fit_naive_neg |> 
-  coefplot(-0.5, c(-1, 0.5), pars = "b_prec")
+  coefplot(-0.5, c(-1.5, 0.5), pars = "b_prec")
 ```
 
 ## Mundlak contextual model
@@ -495,12 +509,12 @@ fit_naive_neg |>
 The Mundlak model adjusts for the group-level (site) mean to account for group-level confounding [@mundlak1978]. It will recover two coefficients, one the true within-site effect, one the contextual effect, a confounded effect representing the influence of being in a different site with the same temperature, that is the difference in between- and within-site slopes.
 
 ```{r}
-fit_mund_pos <- brm(FD ~ temp + t_mean + prec + p_mean + (1|site),
+fit_mund_pos <- brm(FD ~ temp + t_mean + prec + p_mean + (1|site) + (1|site:year) + (1|site:subplot),
                     data = sim_pos,
                     prior = prior_re,
                     file = "fits/sim/sim.mund.pos",
                     seed = 295,
-                    control = list(adapt_delta = 0.99))
+                    control = list(adapt_delta = 0.995))
 
 fit_mund_pos
 
@@ -510,7 +524,7 @@ fit_mund_pos |>
   coefplot(1, c(0, 2))
 
 fit_mund_pos |> 
-  coefplot(-0.5, c(-1, 0.5), pars = "b_prec")
+  coefplot(-0.5, c(-1.5, 0.5), pars = "b_prec")
 ```
 
 ```{r}
@@ -524,10 +538,10 @@ fit_mund_nul
 mcmc_intervals(fit_mund_nul, pars = show)
 
 fit_mund_nul |> 
-  coefplot(0, c(-0.5, 0.5))
+  coefplot(0, c(-1, 1))
 
 fit_mund_nul |> 
-  coefplot(-0.5, c(-1, 0.5), pars = "b_prec")
+  coefplot(-0.5, c(-1.5, 0.5), pars = "b_prec")
 ```
 
 ```{r}
@@ -541,10 +555,10 @@ fit_mund_neg
 mcmc_intervals(fit_mund_neg, pars = show)
 
 fit_mund_neg |> 
-  coefplot(-1, c(-1.5, 0))
+  coefplot(-1, c(-2, 0))
 
 fit_mund_neg |> 
-  coefplot(-0.5, c(-1, 0.5), pars = "b_prec")
+  coefplot(-0.5, c(-1.5, 0.5), pars = "b_prec")
 ```
 
 ## Mean centering
@@ -552,12 +566,12 @@ fit_mund_neg |>
 This approach, similar to the contextual model, instead subtracts the mean from within-site predictor. The coefficients represent the between- and the within-site slopes.
 
 ```{r}
-fit_cent_pos <- brm(FD ~ t_cent + t_mean + p_cent + p_mean + (1|site),
+fit_cent_pos <- brm(FD ~ t_cent + t_mean + p_cent + p_mean + (1|site) + (1|site:year) + (1|site:subplot),
                     data = sim_pos,
                     prior = prior_re,
                     file = "fits/sim/sim.cent.pos",
                     seed = 295,
-                    control = list(adapt_delta = 0.99))
+                    control = list(adapt_delta = 0.995))
 
 fit_cent_pos
 
@@ -567,24 +581,25 @@ fit_cent_pos |>
   coefplot(1, c(0, 2), "b_t_cent")
 
 fit_cent_pos |> 
-  coefplot(-0.5, c(-1, 0.5), "b_p_cent")
+  coefplot(-0.5, c(-1.5, 0.5), "b_p_cent")
 ```
 
 ```{r}
 fit_cent_nul <- update(fit_cent_pos,
                        newdata = sim_nul,
                        file = "fits/sim/sim.cent.nul",
-                       seed = 295)
+                       seed = 295,
+                       control = list(adapt_delta = 0.999))
 
 fit_cent_nul
 
 mcmc_intervals(fit_cent_nul, pars = show)
 
 fit_cent_nul |> 
-  coefplot(0, c(-0.5, 0.5), "b_t_cent")
+  coefplot(0, c(-1, 1), "b_t_cent")
 
 fit_cent_nul |> 
-  coefplot(-0.5, c(-1, 0.5), "b_p_cent")
+  coefplot(-0.5, c(-1.5, 0.5), "b_p_cent")
 ```
 
 ```{r}
@@ -598,10 +613,10 @@ fit_cent_neg
 mcmc_intervals(fit_cent_neg, pars = show)
 
 fit_cent_neg |> 
-  coefplot(-1, c(-1.5, 0), "b_t_cent")
+  coefplot(-1, c(-2, 0), "b_t_cent")
 
 fit_cent_neg |> 
-  coefplot(-0.5, c(-1, 0.5), "b_p_cent")
+  coefplot(-0.5, c(-1.5, 0.5), "b_p_cent")
 ```
 
 ## Latent Mundlak
@@ -631,15 +646,16 @@ We express the site mean as measured with error with the `me()` syntax:
 
 ```{r}
 lat_formula_me <- bf(FD ~ me(t_mean, temp_se, gr = site) + temp +
-                          me(p_mean, prec_se, gr = site) + prec + (1|site))
+                          me(p_mean, prec_se, gr = site) + prec +
+                          (1|site) + (1|site:year) + (1|site:subplot))
 
 get_prior(lat_formula_me, data = sim_pos)
 
 lat_prior_me <- c(prior(student_t(3, 0, 0.7), class = "Intercept"),
                   prior(normal(0, 1), class = "b"),
-                  prior(student_t(5, 0, 1), class = "sd", lb = 0),
+                  prior(student_t(3, 0, 1), class = "sd", lb = 0),
                   prior(normal(0, 1), class = "sdme", lb = 0),
-                  prior(student_t(5, 0, 1), class = "sigma", lb = 0))
+                  prior(student_t(3, 0, 0.5), class = "sigma", lb = 0))
 ```
 
 ```{r}
@@ -649,17 +665,17 @@ fit_lat_me_pos <- brm(lat_formula_me,
                       file = "fits/sim/sim.lat.me.pos",
                       save_model = "fits/sim/sim.lat.me.pos.txt",
                       seed = 295,
-                      control = list(adapt_delta = 0.9))
+                      control = list(adapt_delta = 0.99))
 
 fit_lat_me_pos
 
-mcmc_intervals(fit_lat_me_pos, pars = vars(!c(hide, matches("me"))))
+mcmc_intervals(fit_lat_me_pos, pars = vars(!c(hide, matches("me"), starts_with("r_"))))
 
 fit_lat_me_pos |> 
-  coefplot(1, c(0, 1.5))
+  coefplot(1, c(0, 2))
 
 fit_lat_me_pos |> 
-  coefplot(-0.5, c(-1, 0.5), "b_prec")
+  coefplot(-0.5, c(-1.5, 0.5), "b_prec")
 ```
 
 ```{r}
@@ -670,13 +686,13 @@ fit_lat_me_nul <- update(fit_lat_me_pos,
 
 fit_lat_me_nul
 
-mcmc_intervals(fit_lat_me_nul, pars = vars(!c(hide, matches("me"))))
+mcmc_intervals(fit_lat_me_nul,  pars = vars(!c(hide, matches("me"), starts_with("r_"))))
 
 fit_lat_me_nul |> 
-  coefplot(0, c(-0.5, 1))
+  coefplot(0, c(-1, 1))
 
 fit_lat_me_nul |> 
-  coefplot(-0.5, c(-1, 0.5), "b_prec")
+  coefplot(-0.5, c(-1.5, 0.5), "b_prec")
 ```
 
 ```{r}
@@ -690,10 +706,10 @@ fit_lat_me_neg
 mcmc_intervals(fit_lat_me_neg, pars = vars(!c(hide, matches("me"))))
 
 fit_lat_me_neg |> 
-  coefplot(-1, c(-1.5, 0))
+  coefplot(-1, c(-2, 0))
 
 fit_lat_me_neg |> 
-  coefplot(-0.5, c(-1, 0.5), "b_prec")
+  coefplot(-0.5, c(-1.5, 0.5), "b_prec")
 ```
 
 Closer inspection of the Stan code for the models above reveals they might not be grouping the latent mean by site. This might be the main reason they differ from the ones below.
@@ -715,7 +731,8 @@ sim_neg <- sim_neg |>
   mutate(temp2 = temp,
          prec2 = prec)
 
-lat_formula_mi <- bf(FD ~ (1|site) + temp + mi(temp2) + prec + mi(prec2)) +
+lat_formula_mi <- bf(FD ~ temp + mi(temp2) + prec + mi(prec2) +
+                       (1|site) + (1|site:year) + (1|site:subplot)) +
                   bf(temp2 | mi(temp_se) ~ (1|site)) +
                   bf(prec2 | mi(prec_se) ~ (1|site))
 
@@ -723,7 +740,7 @@ get_prior(lat_formula_mi, data = sim_pos)
 
 lat_prior_mi <- c(prior(student_t(3, 0, 0.7), class = "Intercept", resp = "FD"),
                   prior(normal(0, 1), class = "b", resp = "FD"),
-                  prior(student_t(3, 0, 0.5), class = "sd", lb = 0, resp = "FD"),
+                  prior(student_t(3, 0, 1), class = "sd", lb = 0, resp = "FD"),
                   prior(student_t(3, 0, 0.5), class = "sigma", lb = 0, resp = "FD"),
                   prior(student_t(3, 0, 1), class = "sd", lb = 0, resp = "temp2"),
                   prior(student_t(3, 0, 0.5), class = "sigma", lb = 0, resp = "temp2"),
@@ -742,7 +759,7 @@ fit_lat_mi_pos <- brm(lat_formula_mi,
 
 fit_lat_mi_pos
 
-mcmc_intervals(fit_lat_mi_pos, pars = vars(matches("_FD")))
+mcmc_intervals(fit_lat_mi_pos, pars = vars(matches("_FD") & !starts_with("r_")))
 
 fit_lat_mi_pos |> 
   coefplot(1, c(-2, 2.5), "b_FD_temp")
@@ -759,7 +776,7 @@ fit_lat_mi_nul <- update(fit_lat_mi_pos,
 
 fit_lat_mi_nul
 
-mcmc_intervals(fit_lat_mi_nul, pars = vars(matches("_FD")))
+mcmc_intervals(fit_lat_mi_nul, pars = vars(matches("_FD") & !starts_with("r_")))
 
 fit_lat_mi_nul |> 
   coefplot(0, c(-2, 2), "b_FD_temp")
@@ -772,11 +789,12 @@ fit_lat_mi_nul |>
 fit_lat_mi_neg <- update(fit_lat_mi_pos,
                          newdata = sim_neg,
                          file = "fits/sim/sim.lat.mi.neg",
-                         seed = 295)
+                         seed = 295,
+                         control = list(adapt_delta = 0.95))
 
 fit_lat_mi_neg
 
-mcmc_intervals(fit_lat_mi_neg, pars = vars(matches("_FD")))
+mcmc_intervals(fit_lat_mi_neg, pars = vars(matches("_FD") & !starts_with("r_")))
 
 fit_lat_mi_neg |> 
   coefplot(-1, c(-2.5, 2), "b_FD_temp")
@@ -834,7 +852,7 @@ summary_t |>
   scale_y_discrete(limits = rev(levels(summary_t$model))) +
   geom_vline(aes(xintercept = x), linetype = 2, data = trueline) +
   facet_wrap(~ effect, scales = "free_x") +
-  labs(x = "coefficient")
+  labs(x = "temperature coefficient")
 ```
 
 The precipitation coefficients:
@@ -879,7 +897,7 @@ summary_p |>
   scale_y_discrete(limits = rev(levels(summary_p$model))) +
   geom_vline(xintercept = -0.5, linetype = 2) +
   facet_wrap(~ effect, scales = "free_x") +
-  labs(x = "coefficient")
+  labs(x = "precipitation coefficient")
 ```
 
 Focusing on the plausible models:
@@ -895,10 +913,81 @@ summary2 |>
   scale_y_discrete(limits = rev(levels(summary2$model))) +
   geom_vline(aes(xintercept = x), linetype = 2, data = trueline) +
   facet_wrap(~ effect, scales = "free_x") +
-  labs(x = "coefficient")
+  labs(x = "temperature coefficient")
+```
+
+```{r}
+summary3 <- summary_p |> 
+  filter(!model %in% c("conf", "naive")) |> 
+  mutate(model = fct_drop(model)) 
+
+summary3 |> 
+  ggplot(aes(y = model, x = .value, xmin = .lower, xmax = .upper)) +
+  geom_pointinterval() +
+  scale_y_discrete(limits = rev(levels(summary3$model))) +
+  geom_vline(xintercept = -0.5, linetype = 2) +
+  facet_wrap(~ effect, scales = "free_x") +
+  labs(x = "precipitation coefficient")
 ```
 
 Aside from the missingness model, all other models seem equivalent. The latent mean models, aside from the additional complexity, each show some issues, either in the translation to Stan code or in the excessively large intervals. Since the fixed-effects model is much easier and faster to fit than the others, it is the estimator of choice. Its downside, not being able to estimate site-level effects, is not of interest here (site-level effects are easily confounded). Also, the fixed-effects formulation is simpler with interactions.
+
+## Pseudoreplicated model
+
+This model is the same as the fixed-effects model, but ignores the sampling design structure in the random effects. In the simulation this corresponds to systematic shifts among site-years and subplots, but it might not necessarily be the case.
+
+```{r}
+fit_pse_pos <- brm(FD ~ temp + prec + site,
+                   data = sim_pos,
+                   prior = prior |> 
+                     filter_out(class == "sd"),
+                   file = "fits/sim/sim.pse.pos",
+                   seed = 295)
+
+fit_pse_pos
+
+mcmc_intervals(fit_pse_pos, pars = show)
+
+fit_pse_pos |> 
+  coefplot(1, c(0, 2))
+
+fit_pse_pos |> 
+  coefplot(-0.5, c(-1.5, 0.5), pars = "b_prec")
+```
+
+```{r}
+fit_pse_nul <- update(fit_pse_pos,
+                      newdata = sim_nul,
+                      file = "fits/sim/sim.pse.nul",
+                      seed = 295)
+
+fit_pse_nul
+
+mcmc_intervals(fit_pse_nul, pars = show)
+
+fit_pse_nul |> 
+  coefplot(0, c(-1, 1))
+
+fit_pse_nul |> 
+  coefplot(-0.5, c(-1.5, 0.5), pars = "b_prec")
+```
+
+```{r}
+fit_pse_neg <- update(fit_pse_pos,
+                      newdata = sim_neg,
+                      file = "fits/sim/sim.pse.neg",
+                      seed = 295)
+
+fit_pse_neg
+
+mcmc_intervals(fit_pse_neg, pars = show)
+
+fit_pse_neg |> 
+  coefplot(-1, c(-2, 0))
+
+fit_pse_neg |> 
+  coefplot(-0.5, c(-1, 1), pars = "b_prec")
+```
 
 # Models with interactions
 
@@ -919,8 +1008,11 @@ sim_int_w <- sim |>
   weat_sim(t_y = 1, p_y = -0.5, int_w = -1)
 ```
 
+First, a "standard" interaction term which does not separate within and between site interactions:
+
 ```{r}
-fit_int_std_w <- brm(FD ~ t_cent + p_cent + temp:prec + site,
+fit_int_std_w <- brm(FD ~ t_cent + p_cent + temp:prec + 
+                       site + (1|site:year) + (1|site:subplot),
                    data = sim_int_w,
                    prior = prior,
                    file = "fits/sim/sim.int.std.w",
@@ -933,9 +1025,12 @@ mcmc_intervals(fit_int_std_w, pars = show)
 conditional_effects(fit_int_std_w, effects = "temp:prec")
 ```
 
+Then a model in which the interaction is built from site-centered variables:
+
 ```{r}
 fit_int_demean_w <- update(fit_int_std_w,
-                           FD ~ t_cent + p_cent + t_cent:p_cent + site,
+                           FD ~ t_cent + p_cent + t_cent:p_cent +
+                             site + (1|site:year) + (1|site:subplot),
                            file = "fits/sim/sim.int.dem.w",
                            seed = 295)
 
@@ -946,9 +1041,12 @@ mcmc_intervals(fit_int_demean_w, pars = show)
 conditional_effects(fit_int_demean_w, effects = "t_cent:p_cent")
 ```
 
+Finally, the double-demeaned model suggested by Giesselmann and Schmidt-Catran [-@giesselmann2022], in which the site mean of the interaction is subtracted as well:
+
 ```{r}
 fit_int_dd_w <- update(fit_int_std_w,
-                       FD ~ t_cent + p_cent + t_x_p + site,
+                       FD ~ t_cent + p_cent + t_x_p +
+                         site + (1|site:year) + (1|site:subplot),
                        newdata = sim_int_w,
                        file = "fits/sim/sim.int.dd.w",
                        seed = 295)
@@ -972,7 +1070,8 @@ sim_int_w_b <- sim |>
 ```
 
 ```{r}
-fit_int_std_w_b <- brm(FD ~ t_cent + p_cent + temp:prec + site,
+fit_int_std_w_b <- brm(FD ~ t_cent + p_cent + temp:prec +
+                         site + (1|site:year) + (1|site:subplot),
                        data = sim_int_w_b,
                        prior = prior,
                        file = "fits/sim/sim.int.std.w.b",
@@ -987,7 +1086,8 @@ conditional_effects(fit_int_std_w_b, effects = "temp:prec")
 
 ```{r}
 fit_int_demean_w_b <- update(fit_int_std_w_b,
-                             FD ~ t_cent + p_cent + t_cent:p_cent + site,
+                             FD ~ t_cent + p_cent + t_cent:p_cent +
+                               site + (1|site:year) + (1|site:subplot),
                              file = "fits/sim/sim.int.dem.w.b",
                              seed = 295)
 
@@ -1000,7 +1100,8 @@ conditional_effects(fit_int_demean_w_b, effects = "t_cent:p_cent")
 
 ```{r}
 fit_int_dd_w_b <- update(fit_int_std_w_b,
-                         FD ~ t_cent + p_cent + t_x_p + site,
+                         FD ~ t_cent + p_cent + t_x_p +
+                           site + (1|site:year) + (1|site:subplot),
                          newdata = sim_int_w_b,
                          file = "fits/sim/sim.int.dd.w.b",
                          seed = 295)
@@ -1022,7 +1123,8 @@ sim_int_w_c1 <- sim |>
 ```
 
 ```{r}
-fit_int_std_w_c1 <- brm(FD ~ t_cent + p_cent + temp:prec + site,
+fit_int_std_w_c1 <- brm(FD ~ t_cent + p_cent + temp:prec +
+                          site + (1|site:year) + (1|site:subplot),
                         data = sim_int_w_c1,
                         prior = prior,
                         file = "fits/sim/sim.int.std.w.c1",
@@ -1037,7 +1139,8 @@ conditional_effects(fit_int_std_w_c1, effects = "temp:prec")
 
 ```{r}
 fit_int_demean_w_c1 <- update(fit_int_std_w_c1,
-                              FD ~ t_cent + p_cent + t_cent:p_cent + site,
+                              FD ~ t_cent + p_cent + t_cent:p_cent +
+                                site + (1|site:year) + (1|site:subplot),
                               file = "fits/sim/sim.int.dem.w.c1",
                               seed = 295)
 
@@ -1050,7 +1153,8 @@ conditional_effects(fit_int_demean_w_c1, effects = "t_cent:p_cent")
 
 ```{r}
 fit_int_dd_w_c1 <- update(fit_int_std_w_c1,
-                          FD ~ t_cent + p_cent + t_x_p + site,
+                          FD ~ t_cent + p_cent + t_x_p +
+                            site + (1|site:year) + (1|site:subplot),
                           newdata = sim_int_w_c1,
                           file = "fits/sim/sim.int.dd.w.c1",
                           seed = 295)
@@ -1072,7 +1176,8 @@ sim_int_x <- sim |>
 ```
 
 ```{r}
-fit_int_std_x <- brm(FD ~ t_cent + p_cent + temp:prec + site,
+fit_int_std_x <- brm(FD ~ t_cent + p_cent + temp:prec +
+                       site + (1|site:year) + (1|site:subplot),
                      data = sim_int_x,
                      prior = prior,
                      file = "fits/sim/sim.int.std.x",
@@ -1087,7 +1192,8 @@ conditional_effects(fit_int_std_x, effects = "temp:prec")
 
 ```{r}
 fit_int_demean_x <- update(fit_int_std_x,
-                           FD ~ t_cent + p_cent + t_cent:p_cent + site,
+                           FD ~ t_cent + p_cent + t_cent:p_cent +
+                             site + (1|site:year) + (1|site:subplot),
                            file = "fits/sim/sim.int.dem.x",
                            seed = 295)
 
@@ -1100,7 +1206,8 @@ conditional_effects(fit_int_demean_x, effects = "t_cent:p_cent")
 
 ```{r}
 fit_int_dd_x <- update(fit_int_std_x,
-                       FD ~ t_cent + p_cent + t_x_p + site,
+                       FD ~ t_cent + p_cent + t_x_p +
+                         site + (1|site:year) + (1|site:subplot),
                        newdata = sim_int_x,
                        file = "fits/sim/sim.int.dd.x",
                        seed = 295)
@@ -1112,7 +1219,9 @@ mcmc_intervals(fit_int_dd_x, pars = show)
 
 ## Conclusions
 
-From these simulations, it is clear that the uncentered interaction term cannot recover the within-site interaction, unconfounded by time-invariant factors, because it also contains the cross-level interactions. Building the double-demeaned interaction by hand or interacting the centered variables is equivalent, because the site fixed effect absorb the site-level interaction term (the last term), but the latter has the advantage of being able to use standard prediction machinery, because the interaction term is recognized as such.
+From these simulations, it is clear that the uncentered interaction term cannot recover the within-site interaction, unconfounded by time-invariant factors, because it also contains the cross-level interactions. The "standard" interaction term could not recover the effect even in the absence of confounding (only within-site interaction) in these simulations, and sometimes the main effects are biased as well.
+
+Building the double-demeaned interaction by hand or interacting the centered variables is equivalent, because the site fixed effect absorb the site-level interaction term (the last term), but the latter has the advantage of being able to use standard prediction machinery, because the interaction term is recognized as such. Thus, the chosen formula is equivalent to those of the "demean" models above.
 
 # Session info
 

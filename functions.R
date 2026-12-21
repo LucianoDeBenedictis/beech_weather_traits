@@ -418,8 +418,8 @@ subplots <- function(x, scale = 2){
 # It must be noted that, since the regression is performed on scaled predictors, those predictors are scaled back only after computing the predictions (this gives the correct outcome, since the regression coefficients are based on the scaled predictors).
 
 plot_fitted <- function(fit, dat, ind1 = NULL, ind2 = NULL, dep = NULL,
-                        wt = NULL, sm = F, pred_range = 0.5,
-                        range_1 = NULL, range_2 = NULL,
+                        re_formula = NA, wt = NULL, sm = F,
+                        pred_range = 0.5, range_1 = NULL, range_2 = NULL,
                         pal = NULL, fill = "#637180", shape = 1,
                         max_size = 4, res_x = 20, res_rib = 100){
   
@@ -427,11 +427,12 @@ plot_fitted <- function(fit, dat, ind1 = NULL, ind2 = NULL, dep = NULL,
   plot_fitted_ <- function(ind, range, interact = NULL){
     #get which dependent and independent variable
     if(is.null(dep)){
-    dep <- fit[["formula"]][["resp"]]
+      dep <- fit[["formula"]][["resp"]]
     }
     if(is.null(ind)){
-    ind <- names(fit$data)[!grepl("^(site|cover|mean|above|below|overall)", names(fit$data))]
-    if(length(ind) > 1) stop("Must be a single independent variable")
+      ind <- setdiff(names(fit$data), dep)
+      ind <- ind[!grepl("^(site|cover|year|subplot|cov_wt)", ind)]
+      if(length(ind) != 1) stop("Must be a single independent variable")
     }
     
     ind_raw_n <- str_remove(ind, "_centered")
@@ -493,7 +494,7 @@ plot_fitted <- function(fit, dat, ind1 = NULL, ind2 = NULL, dep = NULL,
     
     #add prediction and rescale axes
     nd <- nd |> 
-      add_epred_draws(fit) |> 
+      add_epred_draws(fit, re_formula = re_formula) |> 
       #put fitted regression on original scale
       mutate("{ind}" := (.data[[ind]] + ind_mean) * ind_sd,
              .epred = .epred * dep_sd)
@@ -595,7 +596,7 @@ plot_fitted <- function(fit, dat, ind1 = NULL, ind2 = NULL, dep = NULL,
 
 # Customized MCMC pairs ---------------------------------------------------
 
-my_mcmc_pairs <- function(x, pars = vars(!c(lprior, lp__, b_Intercept))){
+my_mcmc_pairs <- function(x, pars = vars(!c(lprior, lp__, b_Intercept, starts_with("r_")))){
   mcmc_pairs(x, 
              pars = pars,
              np = nuts_params(x),

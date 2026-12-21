@@ -1,4 +1,4 @@
-// generated with brms 2.23.0
+// generated with brms 2.24.1
 functions {
 }
 data {
@@ -32,15 +32,27 @@ data {
   // data for group-level effects of ID 2
   int<lower=1> N_2;  // number of grouping levels
   int<lower=1> M_2;  // number of coefficients per level
-  array[N_temp2] int<lower=1> J_2_temp2;  // grouping indicator per observation
+  array[N_FD] int<lower=1> J_2_FD;  // grouping indicator per observation
   // group-level predictor values
-  vector[N_temp2] Z_2_temp2_1;
+  vector[N_FD] Z_2_FD_1;
   // data for group-level effects of ID 3
   int<lower=1> N_3;  // number of grouping levels
   int<lower=1> M_3;  // number of coefficients per level
-  array[N_prec2] int<lower=1> J_3_prec2;  // grouping indicator per observation
+  array[N_FD] int<lower=1> J_3_FD;  // grouping indicator per observation
   // group-level predictor values
-  vector[N_prec2] Z_3_prec2_1;
+  vector[N_FD] Z_3_FD_1;
+  // data for group-level effects of ID 4
+  int<lower=1> N_4;  // number of grouping levels
+  int<lower=1> M_4;  // number of coefficients per level
+  array[N_temp2] int<lower=1> J_4_temp2;  // grouping indicator per observation
+  // group-level predictor values
+  vector[N_temp2] Z_4_temp2_1;
+  // data for group-level effects of ID 5
+  int<lower=1> N_5;  // number of grouping levels
+  int<lower=1> M_5;  // number of coefficients per level
+  array[N_prec2] int<lower=1> J_5_prec2;  // grouping indicator per observation
+  // group-level predictor values
+  vector[N_prec2] Z_5_prec2_1;
   int prior_only;  // should the likelihood be ignored?
 }
 transformed data {
@@ -68,32 +80,44 @@ parameters {
   array[M_2] vector[N_2] z_2;  // standardized group-level effects
   vector<lower=0>[M_3] sd_3;  // group-level standard deviations
   array[M_3] vector[N_3] z_3;  // standardized group-level effects
+  vector<lower=0>[M_4] sd_4;  // group-level standard deviations
+  array[M_4] vector[N_4] z_4;  // standardized group-level effects
+  vector<lower=0>[M_5] sd_5;  // group-level standard deviations
+  array[M_5] vector[N_5] z_5;  // standardized group-level effects
 }
 transformed parameters {
   vector[N_1] r_1_FD_1;  // actual group-level effects
-  vector[N_2] r_2_temp2_1;  // actual group-level effects
-  vector[N_3] r_3_prec2_1;  // actual group-level effects
+  vector[N_2] r_2_FD_1;  // actual group-level effects
+  vector[N_3] r_3_FD_1;  // actual group-level effects
+  vector[N_4] r_4_temp2_1;  // actual group-level effects
+  vector[N_5] r_5_prec2_1;  // actual group-level effects
   // prior contributions to the log posterior
   real lprior = 0;
   r_1_FD_1 = (sd_1[1] * (z_1[1]));
-  r_2_temp2_1 = (sd_2[1] * (z_2[1]));
-  r_3_prec2_1 = (sd_3[1] * (z_3[1]));
+  r_2_FD_1 = (sd_2[1] * (z_2[1]));
+  r_3_FD_1 = (sd_3[1] * (z_3[1]));
+  r_4_temp2_1 = (sd_4[1] * (z_4[1]));
+  r_5_prec2_1 = (sd_5[1] * (z_5[1]));
   lprior += normal_lpdf(b_FD | 0, 1);
   lprior += student_t_lpdf(Intercept_FD | 3, 0, 0.7);
   lprior += normal_lpdf(bsp_FD | 0, 1);
   lprior += student_t_lpdf(sigma_FD | 3, 0, 0.5)
     - 1 * student_t_lccdf(0 | 3, 0, 0.5);
-  lprior += student_t_lpdf(Intercept_temp2 | 3, -0.6, 2.5);
+  lprior += student_t_lpdf(Intercept_temp2 | 3, -1.1, 2.5);
   lprior += student_t_lpdf(sigma_temp2 | 3, 0, 0.5)
     - 1 * student_t_lccdf(0 | 3, 0, 0.5);
-  lprior += student_t_lpdf(Intercept_prec2 | 3, -0.2, 2.5);
+  lprior += student_t_lpdf(Intercept_prec2 | 3, 0, 2.5);
   lprior += student_t_lpdf(sigma_prec2 | 3, 0, 0.5)
     - 1 * student_t_lccdf(0 | 3, 0, 0.5);
-  lprior += student_t_lpdf(sd_1 | 3, 0, 0.5)
-    - 1 * student_t_lccdf(0 | 3, 0, 0.5);
+  lprior += student_t_lpdf(sd_1 | 3, 0, 1)
+    - 1 * student_t_lccdf(0 | 3, 0, 1);
   lprior += student_t_lpdf(sd_2 | 3, 0, 1)
     - 1 * student_t_lccdf(0 | 3, 0, 1);
   lprior += student_t_lpdf(sd_3 | 3, 0, 1)
+    - 1 * student_t_lccdf(0 | 3, 0, 1);
+  lprior += student_t_lpdf(sd_4 | 3, 0, 1)
+    - 1 * student_t_lccdf(0 | 3, 0, 1);
+  lprior += student_t_lpdf(sd_5 | 3, 0, 1)
     - 1 * student_t_lccdf(0 | 3, 0, 1);
 }
 model {
@@ -110,15 +134,15 @@ model {
     mu_prec2 += Intercept_prec2;
     for (n in 1:N_FD) {
       // add more terms to the linear predictor
-      mu_FD[n] += (bsp_FD[1]) * Yl_temp2[n] + (bsp_FD[2]) * Yl_prec2[n] + r_1_FD_1[J_1_FD[n]] * Z_1_FD_1[n];
+      mu_FD[n] += (bsp_FD[1]) * Yl_temp2[n] + (bsp_FD[2]) * Yl_prec2[n] + r_1_FD_1[J_1_FD[n]] * Z_1_FD_1[n] + r_2_FD_1[J_2_FD[n]] * Z_2_FD_1[n] + r_3_FD_1[J_3_FD[n]] * Z_3_FD_1[n];
     }
     for (n in 1:N_temp2) {
       // add more terms to the linear predictor
-      mu_temp2[n] += r_2_temp2_1[J_2_temp2[n]] * Z_2_temp2_1[n];
+      mu_temp2[n] += r_4_temp2_1[J_4_temp2[n]] * Z_4_temp2_1[n];
     }
     for (n in 1:N_prec2) {
       // add more terms to the linear predictor
-      mu_prec2[n] += r_3_prec2_1[J_3_prec2[n]] * Z_3_prec2_1[n];
+      mu_prec2[n] += r_5_prec2_1[J_5_prec2[n]] * Z_5_prec2_1[n];
     }
     target += normal_id_glm_lpdf(Y_FD | Xc_FD, mu_FD, b_FD, sigma_FD);
     target += normal_lpdf(Yl_temp2 | mu_temp2, sigma_temp2);
@@ -131,6 +155,8 @@ model {
   target += std_normal_lpdf(z_1[1]);
   target += std_normal_lpdf(z_2[1]);
   target += std_normal_lpdf(z_3[1]);
+  target += std_normal_lpdf(z_4[1]);
+  target += std_normal_lpdf(z_5[1]);
 }
 generated quantities {
   // actual population-level intercept
